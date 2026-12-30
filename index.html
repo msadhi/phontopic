@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PhonTopic Repair Manager</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:12px;background:#f4f6f8}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 6px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.top button{width:auto;padding:6px 12px}
+.main{display:flex;gap:12px;align-items:flex-start}
+.left{flex:1;min-width:0}
+.right{flex:1.6;min-width:0}
+@media(max-width:700px){.main{flex-direction:column}.left,.right{width:100%}}
+form,.job,.box{background:#fff;padding:12px;border-radius:8px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+input,select,button{padding:8px;margin:4px 0;width:100%;box-sizing:border-box;font-size:15px}
+button{background:#1976d2;color:#fff;border:0;border-radius:6px;cursor:pointer}
+.del{background:#c62828}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.tag{padding:2px 8px;border-radius:10px;font-size:13px;color:#fff}
+.Pending{background:#f57c00}.Ready{background:#2e7d32}.Delivered{background:#616161}
+.code{background:#e3f2fd;padding:2px 8px;border-radius:6px;font-weight:bold}
+.by{color:#555;font-size:13px}
+.hide{display:none}
+#login{max-width:340px;margin:60px auto;text-align:center}
+</style>
+</head>
+<body>
+
+<div id="login" class="box">
+ <h2>PhonTopic</h2>
+ <button id="lb">Sign in with Google</button>
+ <p id="lerr" style="color:#c62828"></p>
+</div>
+
+<div id="app" class="hide">
+<div class="top"><h1>PhonTopic Repair Manager</h1><div><span id="who" class="by"></span> <button id="lo">Logout</button></div></div>
+<div class="main">
+
+<div class="left">
+ <div class="box">
+  <h2>Shop list (customer shops)</h2>
+  <form id="sf" style="box-shadow:none;padding:0;margin:0">
+   <div class="row"><input id="sname" placeholder="New shop name" required><button>Add shop</button></div>
+  </form>
+  <div id="shops"></div>
+ </div>
+ <form id="f">
+  <h2>New entry</h2>
+  <select id="kind">
+   <option value="shop">Shop work</option>
+   <option value="direct">Direct customer</option>
+  </select>
+  <div id="shopBox">
+   <select id="shop"></select>
+   <input id="cust" placeholder="Shop's customer name (optional)">
+  </div>
+  <div id="directBox" class="hide">
+   <input id="dname" placeholder="Customer name">
+   <input id="dphone" placeholder="Phone number">
+  </div>
+  <select id="dtype">
+   <option>Phone</option><option>Computer</option><option>Laptop</option><option>Tablet</option><option>Other</option>
+  </select>
+  <div class="row"><input id="model" placeholder="Model" required><input id="amount" type="number" placeholder="Amount"></div>
+  <input id="issue" placeholder="Problem" required>
+  <button>Add entry</button>
+ </form>
+</div>
+
+<div class="right">
+ <div class="row">
+  <input id="q" placeholder="Search number, name, model, problem">
+  <select id="fshop"></select>
+ </div>
+ <div class="row">
+  <select id="ftype"><option value="">All devices</option><option>Phone</option><option>Computer</option><option>Laptop</option><option>Tablet</option><option>Other</option></select>
+  <select id="flt"><option value="">All status</option><option>Pending</option><option>Ready</option><option>Delivered</option></select>
+ </div>
+ <p id="sum"></p>
+ <div id="list"></div>
+</div>
+
+</div>
+</div>
+
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,onAuthStateChanged,signInWithPopup,GoogleAuthProvider,signOut} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore,collection,doc,onSnapshot,addDoc,setDoc,getDoc,updateDoc,deleteDoc,runTransaction} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+// PASTE YOUR FIREBASE CONFIG HERE (Firebase console > Project settings > Your apps > Web app)
+const firebaseConfig={
+ apiKey:'AIzaSyCODRHNFnGbM0m5FVDRi3k2XN3Gbkrugxo',
+ authDomain:'phontopic-a131a.firebaseapp.com',
+ projectId:'phontopic-a131a',
+ storageBucket:'phontopic-a131a.firebasestorage.app',
+ messagingSenderId:'520854306105',
+ appId:'1:520854306105:web:7e16668426197e46613ce8'
+};
+
+const app=initializeApp(firebaseConfig);
+const auth=getAuth(app);
+const fdb=getFirestore(app);
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pad=n=>String(n).padStart(3,'0');
+let shops=[],jobs=[],user=null,unsubs=[];
+const uname=()=>(user.displayName||user.email.split('@')[0]).split(' ')[0];
+
+$('lb').onclick=async()=>{
+ $('lerr').textContent='';
+ try{await signInWithPopup(auth,new GoogleAuthProvider())}
+ catch(e){$('lerr').textContent='Sign in failed: '+e.code}
+};
+$('lo').onclick=()=>signOut(auth);
+
+onAuthStateChanged(auth,async u=>{
+ user=u;
+ unsubs.forEach(f=>f());unsubs=[];
+ if(!u){$('login').classList.remove('hide');$('app').classList.add('hide');return}
+ $('login').classList.add('hide');$('app').classList.remove('hide');
+ $('who').textContent=uname();
+ try{
+  const me=doc(fdb,'shops','me');
+  if(!(await getDoc(me)).exists())await setDoc(me,{name:'PhonTopic',code:'PT',entry:0});
+ }catch(e){alert('No permission. Ask the owner to allow your email. '+e.code)}
+ unsubs.push(onSnapshot(collection(fdb,'shops'),s=>{shops=s.docs.map(d=>({id:d.id,...d.data()}));render()}));
+ unsubs.push(onSnapshot(collection(fdb,'jobs'),s=>{jobs=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.ts||0)-(a.ts||0));render()}));
+});
+
+function makeCode(name){
+ const w=name.toUpperCase().replace(/[^A-Z0-9 ]/g,'').split(/\s+/).filter(Boolean);
+ let base=w.length>1?w.slice(0,3).map(x=>x[0]).join(''):(w[0]||'SHP').slice(0,3);
+ let c=base,n=2;
+ while(shops.some(s=>s.code==c))c=base+(n++);
+ return c;
+}
+$('kind').onchange=()=>{
+ const d=$('kind').value=='direct';
+ $('shopBox').classList.toggle('hide',d);
+ $('directBox').classList.toggle('hide',!d);
+};
+$('sf').onsubmit=async e=>{
+ e.preventDefault();
+ const name=$('sname').value.trim();
+ if(!name)return;
+ await addDoc(collection(fdb,'shops'),{name:name,code:makeCode(name),entry:0});
+ e.target.reset();
+};
+$('f').onsubmit=async e=>{
+ e.preventDefault();
+ const direct=$('kind').value=='direct';
+ let sid,cust,phone='';
+ if(direct){
+  cust=$('dname').value.trim();phone=$('dphone').value.trim();
+  if(!cust)return alert('Enter customer name');
+  sid='me';
+ }else{
+  sid=$('shop').value;
+  if(!sid)return alert('Add a shop first');
+  cust=$('cust').value.trim();
+ }
+ const ref=doc(fdb,'shops',sid);
+ const data={dtype:$('dtype').value,cust:cust,phone:phone,model:$('model').value,issue:$('issue').value,amount:+$('amount').value||0,status:'Pending',date:new Date().toLocaleDateString(),by:uname(),byEmail:user.email,shopId:sid,ts:Date.now()};
+ try{
+  await runTransaction(fdb,async t=>{
+   const s=await t.get(ref);
+   const n=(s.data().entry||0)+1;
+   t.update(ref,{entry:n});
+   t.set(doc(collection(fdb,'jobs')),{...data,entryNo:s.data().code+'-'+pad(n)});
+  });
+  ['model','issue','amount','cust','dname','dphone'].forEach(k=>$(k).value='');
+ }catch(err){alert('Could not save: '+err.message)}
+};
+window.setStatus=(id,st)=>updateDoc(doc(fdb,'jobs',id),{status:st,updatedBy:uname()});
+window.del=id=>{if(confirm('Delete this entry?'))deleteDoc(doc(fdb,'jobs',id))};
+window.delShop=id=>{
+ if(jobs.some(j=>j.shopId==id))return alert('This shop has entries. Delete them first.');
+ if(confirm('Delete this shop?'))deleteDoc(doc(fdb,'shops',id));
+};
+function render(){
+ const others=shops.filter(s=>s.id!='me');
+ const opts=others.map(s=>`<option value="${s.id}">${esc(s.name)} (${esc(s.code)})</option>`).join('');
+ const cur=$('shop').value,fcur=$('fshop').value;
+ $('shop').innerHTML=opts;
+ $('fshop').innerHTML='<option value="">All</option><option value="me">Direct customers (PT)</option>'+opts;
+ if(cur)$('shop').value=cur;
+ if(fcur)$('fshop').value=fcur;
+ $('shops').innerHTML=others.map(s=>`<div class="row" style="align-items:center"><span><span class="code">${esc(s.code)}</span> ${esc(s.name)} - ${jobs.filter(j=>j.shopId==s.id).length} entries</span><button class="del" style="max-width:90px" onclick="delShop('${s.id}')">Delete</button></div>`).join('');
+ const q=$('q').value.toLowerCase(),f=$('flt').value,fs=$('fshop').value,ft=$('ftype').value;
+ const shown=jobs.filter(j=>(!f||j.status==f)&&(!fs||j.shopId==fs)&&(!ft||(j.dtype||'Phone')==ft)&&((j.entryNo||'')+j.model+j.issue+(j.cust||'')+(j.phone||'')).toLowerCase().includes(q));
+ $('sum').textContent='Entries: '+shown.length+'  |  Total: \u20b9'+shown.reduce((a,j)=>a+(j.amount||0),0);
+ $('list').innerHTML=shown.map(j=>{
+  const o=shops.find(x=>x.id==j.shopId)||{name:'?'};
+  const who=j.shopId=='me'?'Direct: '+esc(j.cust)+(j.phone?' ('+esc(j.phone)+')':''):'<b>'+esc(o.name)+'</b>'+(j.cust?' - '+esc(j.cust):'');
+  return `<div class="job"><span class="code">${esc(j.entryNo)}</span> <span class="tag ${j.status}">${j.status}</span><br>${who}<br>${esc(j.dtype||'Phone')}: ${esc(j.model)} - ${esc(j.issue)}<br>\u20b9${j.amount||0} - ${esc(j.date)}<br><span class="by">Added by: ${esc(j.by)}${j.updatedBy?' | Last update: '+esc(j.updatedBy):''}</span><select onchange="setStatus('${j.id}',this.value)">${['Pending','Ready','Delivered'].map(x=>`<option ${x==j.status?'selected':''}>${x}</option>`).join('')}</select><button class="del" onclick="del('${j.id}')">Delete</button></div>`;
+ }).join('');
+}
+$('q').oninput=render;$('flt').onchange=render;$('fshop').onchange=render;$('ftype').onchange=render;
+</script>
+</body>
+</html>
