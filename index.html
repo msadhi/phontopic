@@ -23,6 +23,9 @@ button{background:#1976d2;color:#fff;border:0;border-radius:6px;cursor:pointer}
 .code{background:#e3f2fd;padding:2px 8px;border-radius:6px;font-weight:bold}
 .by{color:#555;font-size:13px}
 .hide{display:none}
+.ticks{display:flex;gap:16px;margin:6px 0}
+.ticks label{display:flex;align-items:center;gap:6px;font-size:15px}
+.ticks input{width:20px;height:20px;margin:0}
 #login{max-width:340px;margin:60px auto;text-align:center}
 </style>
 </head>
@@ -40,18 +43,19 @@ button{background:#1976d2;color:#fff;border:0;border-radius:6px;cursor:pointer}
 
 <div class="left">
  <div class="box">
-  <h2>Shop list (customer shops)</h2>
+  <h2>Shop list</h2>
   <form id="sf" style="box-shadow:none;padding:0;margin:0">
    <div class="row"><input id="sname" placeholder="New shop name" required><button>Add shop</button></div>
   </form>
-  <div id="shops"></div>
+  <select id="shoplist"></select>
+  <button id="delshopbtn" class="del hide">Delete selected shop (admin)</button>
  </div>
  <form id="f">
   <h2>New entry</h2>
-  <select id="kind">
-   <option value="shop">Shop work</option>
-   <option value="direct">Direct customer</option>
-  </select>
+  <div class="ticks">
+   <label><input type="radio" name="kind" value="shop" checked> Shop entry</label>
+   <label><input type="radio" name="kind" value="direct"> Customer entry</label>
+  </div>
   <div id="shopBox">
    <select id="shop"></select>
    <input id="cust" placeholder="Shop's customer name (optional)">
@@ -100,6 +104,8 @@ const firebaseConfig={
  appId:'1:520854306105:web:7e16668426197e46613ce8'
 };
 
+const ADMIN_EMAIL='sadhi2614@gmail.com';
+
 const app=initializeApp(firebaseConfig);
 const auth=getAuth(app);
 const fdb=getFirestore(app);
@@ -108,6 +114,8 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;',
 const pad=n=>String(n).padStart(3,'0');
 let shops=[],jobs=[],user=null,unsubs=[];
 const uname=()=>(user.displayName||user.email.split('@')[0]).split(' ')[0];
+const isAdmin=()=>user&&user.email&&user.email.toLowerCase()==ADMIN_EMAIL;
+const kindVal=()=>document.querySelector('input[name=kind]:checked').value;
 
 $('lb').onclick=async()=>{
  $('lerr').textContent='';
@@ -121,7 +129,8 @@ onAuthStateChanged(auth,async u=>{
  unsubs.forEach(f=>f());unsubs=[];
  if(!u){$('login').classList.remove('hide');$('app').classList.add('hide');return}
  $('login').classList.add('hide');$('app').classList.remove('hide');
- $('who').textContent=uname();
+ $('who').textContent=uname()+(isAdmin()?' (admin)':'');
+ $('delshopbtn').classList.toggle('hide',!isAdmin());
  try{
   const me=doc(fdb,'shops','me');
   if(!(await getDoc(me)).exists())await setDoc(me,{name:'PhonTopic',code:'PT',entry:0});
@@ -137,11 +146,11 @@ function makeCode(name){
  while(shops.some(s=>s.code==c))c=base+(n++);
  return c;
 }
-$('kind').onchange=()=>{
- const d=$('kind').value=='direct';
+document.querySelectorAll('input[name=kind]').forEach(r=>r.onchange=()=>{
+ const d=kindVal()=='direct';
  $('shopBox').classList.toggle('hide',d);
  $('directBox').classList.toggle('hide',!d);
-};
+});
 $('sf').onsubmit=async e=>{
  e.preventDefault();
  const name=$('sname').value.trim();
@@ -151,7 +160,7 @@ $('sf').onsubmit=async e=>{
 };
 $('f').onsubmit=async e=>{
  e.preventDefault();
- const direct=$('kind').value=='direct';
+ const direct=kindVal()=='direct';
  let sid,cust,phone='';
  if(direct){
   cust=$('dname').value.trim();phone=$('dphone').value.trim();
@@ -176,19 +185,25 @@ $('f').onsubmit=async e=>{
 };
 window.setStatus=(id,st)=>updateDoc(doc(fdb,'jobs',id),{status:st,updatedBy:uname()});
 window.del=id=>{if(confirm('Delete this entry?'))deleteDoc(doc(fdb,'jobs',id))};
-window.delShop=id=>{
+$('delshopbtn').onclick=async()=>{
+ if(!isAdmin())return alert('Only admin can delete shops');
+ const id=$('shoplist').value;
+ if(!id)return alert('Select a shop first');
  if(jobs.some(j=>j.shopId==id))return alert('This shop has entries. Delete them first.');
- if(confirm('Delete this shop?'))deleteDoc(doc(fdb,'shops',id));
+ if(confirm('Delete this shop?')){
+  try{await deleteDoc(doc(fdb,'shops',id))}catch(e){alert('Not allowed: '+e.code)}
+ }
 };
 function render(){
  const others=shops.filter(s=>s.id!='me');
- const opts=others.map(s=>`<option value="${s.id}">${esc(s.name)} (${esc(s.code)})</option>`).join('');
- const cur=$('shop').value,fcur=$('fshop').value;
+ const opts=others.map(s=>`<option value="${s.id}">${esc(s.name)} (${esc(s.code)}) - ${jobs.filter(j=>j.shopId==s.id).length} entries</option>`).join('');
+ const cur=$('shop').value,fcur=$('fshop').value,scur=$('shoplist').value;
  $('shop').innerHTML=opts;
+ $('shoplist').innerHTML='<option value="">'+others.length+' shops - tap to see list</option>'+opts;
  $('fshop').innerHTML='<option value="">All</option><option value="me">Direct customers (PT)</option>'+opts;
  if(cur)$('shop').value=cur;
  if(fcur)$('fshop').value=fcur;
- $('shops').innerHTML=others.map(s=>`<div class="row" style="align-items:center"><span><span class="code">${esc(s.code)}</span> ${esc(s.name)} - ${jobs.filter(j=>j.shopId==s.id).length} entries</span><button class="del" style="max-width:90px" onclick="delShop('${s.id}')">Delete</button></div>`).join('');
+ if(scur)$('shoplist').value=scur;
  const q=$('q').value.toLowerCase(),f=$('flt').value,fs=$('fshop').value,ft=$('ftype').value;
  const shown=jobs.filter(j=>(!f||j.status==f)&&(!fs||j.shopId==fs)&&(!ft||(j.dtype||'Phone')==ft)&&((j.entryNo||'')+j.model+j.issue+(j.cust||'')+(j.phone||'')).toLowerCase().includes(q));
  $('sum').textContent='Entries: '+shown.length+'  |  Total: \u20b9'+shown.reduce((a,j)=>a+(j.amount||0),0);
